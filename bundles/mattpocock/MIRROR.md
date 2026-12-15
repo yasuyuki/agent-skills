@@ -1,7 +1,7 @@
 # mattpocock skills source ownership and provenance
 
 Fixed acquisition source: https://github.com/mattpocock/skills at
-`6f7f7831a625f040a8e06a0e7954826b87ce775a` (MIT, Matt Pocock).
+`4cf254eb8ad1036500595515332f8b3030c25cce` (MIT, Matt Pocock).
 Selected skills from `skills/engineering`: `domain-modeling`,
 `grill-with-docs`, `prototype`, `research`, `retro`,
 `setup-matt-pocock-skills` and `wayfinder`. Selected from
