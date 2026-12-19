@@ -7,7 +7,7 @@ description: Resolve pstack native harness, private role settings, delegation an
 # Pstack runtime contract
 
 Common upstream acquired from https://github.com/backnotprop/pstack at
-`f9979ee91521d0aaeadf7354f0b15c08f8a231fe`; MIT, Lauren Tan. Each standalone
+`b5041504c48fc9b357237d79e1fb6ebcbfe277ce`; MIT, Lauren Tan. Each standalone
 skill retains the fixed upstream notice in `LICENSE.pstack.txt`.
 
 Read this contract before following operational instructions in pstack skills,
