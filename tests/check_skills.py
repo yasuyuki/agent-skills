@@ -9,6 +9,9 @@
 3. Adapted files contain none of the bundle's REMOVED_EXPRESSIONS.json patterns,
    so an upstream merge cannot silently restore what the adaptation removed.
 
+The sources are copied once, without files Git ignores, so installed
+dependencies and later edits in the checkout do not reach the check.
+
 Rulesync is RULESYNC_EXECUTABLE or ./node_modules/.bin/rulesync
 (`npm ci --ignore-scripts`). Upstream commits are fetched with git.
 Missing Rulesync, network or git is a failure.
@@ -19,6 +22,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,6 +56,17 @@ def content(rel: str, data: bytes) -> bytes | None:
 
 def files(root: Path) -> dict[str, Path]:
     return {p.relative_to(root).as_posix(): p for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def snapshot(repo: Path, dest: Path) -> Path:
+    """Copy the source roots of `repo`, committed or not, without ignored files."""
+    listing = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                              "--", "skills", "bundles"], capture_output=True, check=True).stdout
+    for rel in sorted(set(listing.decode("utf-8").split("\0")) - {""}):
+        if (repo / rel).is_file():
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / rel, dest / rel)
+    return dest
 
 
 def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -240,7 +255,13 @@ def check_local_patches(bundle: Path, upstream: Path) -> dict[tuple[str, str], b
 
 
 def main() -> int:
-    roots = [REPO, *sorted(p.parent for p in (REPO / "bundles").glob("*/skills") if p.is_dir())]
+    with tempfile.TemporaryDirectory(prefix="check-skills-") as temp_name:
+        temp = Path(temp_name)
+        return check(snapshot(REPO, temp / "source"), temp)
+
+
+def check(repo: Path, temp: Path) -> int:
+    roots = [repo, *sorted(p.parent for p in (repo / "bundles").glob("*/skills") if p.is_dir())]
     skills: dict[str, Path] = {}
     for root in roots:
         for source in sorted(p for p in (root / "skills").iterdir() if p.is_dir()):
@@ -248,28 +269,26 @@ def main() -> int:
                 fail(f"skill {source.name} exists in more than one source root")
             skills[source.name] = source
             if not (source / "SKILL.md").is_file():
-                fail(f"{source.relative_to(REPO)} has no SKILL.md")
+                fail(f"{source.relative_to(repo)} has no SKILL.md")
     executable = rulesync()
-    with tempfile.TemporaryDirectory(prefix="check-skills-") as temp_name:
-        temp = Path(temp_name)
-        upstream_expected: dict[tuple[str, str], bytes] = {}
-        for root in roots[1:]:
-            if not (root / "UPSTREAM").is_file():
-                continue
-            url, commit = (root / "UPSTREAM").read_text(encoding="utf-8").split()[:2]
-            upstream = fetch(url, commit, temp / "upstream" / root.name)
-            upstream_expected.update(check_upstream(root, upstream))
-            check_removed_expressions(root)
-            upstream_expected.update(check_local_patches(root, upstream))
-        homes = generate(executable, roots, temp)
+    upstream_expected: dict[tuple[str, str], bytes] = {}
+    for root in roots[1:]:
+        if not (root / "UPSTREAM").is_file():
+            continue
+        url, commit = (root / "UPSTREAM").read_text(encoding="utf-8").split()[:2]
+        upstream = fetch(url, commit, temp / "upstream" / root.name)
+        upstream_expected.update(check_upstream(root, upstream))
+        check_removed_expressions(root)
+        upstream_expected.update(check_local_patches(root, upstream))
+    homes = generate(executable, roots, temp)
 
-        def expected(name: str, rel: str) -> bytes | None:
-            if (name, rel) in upstream_expected:
-                return upstream_expected[(name, rel)]
-            return content(rel, (skills[name] / rel).read_bytes())
+    def expected(name: str, rel: str) -> bytes | None:
+        if (name, rel) in upstream_expected:
+            return upstream_expected[(name, rel)]
+        return content(rel, (skills[name] / rel).read_bytes())
 
-        if len(homes) == len(TARGETS):
-            check_generated(skills, homes, expected)
+    if len(homes) == len(TARGETS):
+        check_generated(skills, homes, expected)
     if errors:
         print(f"{len(errors)} check failure(s)", file=sys.stderr)
         return 1
