@@ -4,5 +4,6 @@
   {"kind": "vendor parameter", "pattern": "\\b(?:subagent_type|generalPurpose|run_in_background)\\b"},
   {"kind": "vendor parameter", "pattern": "\\breadonly: *(?:true|false)\\b"},
   {"kind": "vendor parameter", "pattern": "\\benvironment: *\"cloud\""},
-  {"kind": "native folder edit", "pattern": "(?i)copy the skill folder|edit the copy"}
+  {"kind": "native folder edit", "pattern": "(?i)copy the skill folder|edit the copy"},
+  {"kind": "fixed model review", "pattern": "(?i)another vendor's model|reviewed by <model>"}
 ]
