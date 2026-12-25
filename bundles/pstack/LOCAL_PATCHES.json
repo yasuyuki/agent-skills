@@ -6,5 +6,12 @@
       "no-comments/SKILL.md",
       "no-comments/references/comment-sicko.md"
     ]
+  },
+  {
+    "patch": "patches/statechart-windows-empty-out.patch",
+    "issue": "https://github.com/yasuyuki/agent-skills/issues/11",
+    "files": [
+      "statechart/scripts/statechart.ts"
+    ]
   }
 ]

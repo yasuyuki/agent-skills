@@ -91,6 +91,21 @@ Remove it when upstream covers that remaining difference and its behavior is
 verified, with the decision recorded in the owning task. Update the patch,
 manifest, and adapted-path entries together.
 
+## Temporary Windows statechart --out patch
+
+`patches/statechart-windows-empty-out.patch` fixes Windows `EPERM` when
+`statechart.ts` replaces an existing empty `--out` folder and preserves staged
+verified output on publish failure
+([agent-skills#11](https://github.com/yasuyuki/agent-skills/issues/11),
+reported upstream in
+[pstack#17](https://github.com/backnotprop/pstack/issues/17)). On Windows,
+`EPERM` from `fs.renameSync(done, dest)` is handled only after confirming `dest`
+is an existing empty real directory via `lstatSync` and `readdirSync`, removing
+it non-recursively with `rmdirSync` so concurrent writes fail atomically without
+data loss, and keeping the staged `done` folder beside `--out` when publish
+fails. Remove this patch when upstream fixes Windows empty `--out` replacement
+and publish-failure preservation and its behavior is verified.
+
 ## Checked differences
 
 `python3 tests/check_skills.py` requires every other file under `skills/` to
@@ -137,4 +152,5 @@ Paths are relative to `skills/`:
 - adapted `reflect/SKILL.md`
 - adapted `setup-pstack/SKILL.md`
 - adapted `show-me-your-work/SKILL.md`
+- adapted `statechart/scripts/statechart.ts`
 - adapted `swarm/SKILL.md`

@@ -1,0 +1,186 @@
+--- a/skills/statechart/scripts/statechart.ts
++++ b/skills/statechart/scripts/statechart.ts
+@@ -100,6 +100,134 @@
+ const codeOf = (error: unknown) =>
+   error instanceof Error && "code" in error ? error.code : undefined;
+
++const firstEntry = (dir: string): string | undefined => {
++  try {
++    return fs.readdirSync(dir).sort()[0];
++  } catch {
++    return undefined;
++  }
++};
++
++class PublishError extends Error {}
++
++const publishFailure = (detail: string, done: string, cause?: unknown) =>
++  new PublishError(
++    `${detail} Verified output kept at ${done}. Pass --out with a new folder.`,
++    cause !== undefined ? { cause } : undefined,
++  );
++
++const publishOutput = (done: string, dest: string, out: string) => {
++  fs.mkdirSync(path.dirname(dest), { recursive: true });
++  if (process.platform === "win32") {
++    const existing = fs.lstatSync(dest, { throwIfNoEntry: false });
++    if (existing && !existing.isDirectory())
++      throw publishFailure(
++        `${out} changed while the check ran and is not a folder, so ${out} was left unchanged.`,
++        done,
++      );
++  }
++  try {
++    fs.renameSync(done, dest);
++    return;
++  } catch (error) {
++    const code = codeOf(error);
++    if (process.platform === "win32" && code === "EPERM") {
++      const stat = fs.lstatSync(dest, { throwIfNoEntry: false });
++      if (!stat) throw error;
++      if (!stat.isDirectory())
++        throw publishFailure(
++          `${out} changed while the check ran and is not a folder, so ${out} was left unchanged.`,
++          done,
++          error,
++        );
++      let current: string[];
++      try {
++        current = fs.readdirSync(dest);
++      } catch (readError) {
++        throw publishFailure(
++          `Could not inspect ${out}: ${messageOf(readError)}. ${out} was left unchanged.`,
++          done,
++          readError,
++        );
++      }
++      if (current.length > 0)
++        throw publishFailure(
++          `${path.join(out, current.sort()[0])} appeared while the check ran, so ${out} was left unchanged.`,
++          done,
++          error,
++        );
++      let removedEmptyDir = false;
++      try {
++        fs.rmdirSync(dest);
++        removedEmptyDir = true;
++      } catch (rmdirError) {
++        const rmdirCode = codeOf(rmdirError);
++        if (rmdirCode === "ENOTEMPTY" || rmdirCode === "EEXIST") {
++          const appeared = firstEntry(dest);
++          if (appeared !== undefined)
++            throw publishFailure(
++              `${path.join(out, appeared)} appeared while the check ran, so ${out} was left unchanged.`,
++              done,
++              rmdirError,
++            );
++        }
++        if (rmdirCode !== "ENOENT")
++          throw publishFailure(
++            `Could not replace empty folder ${out}: ${messageOf(rmdirError)}. ${out} was left unchanged.`,
++            done,
++            rmdirError,
++          );
++      }
++      const beforeRetry = fs.lstatSync(dest, { throwIfNoEntry: false });
++      if (beforeRetry && !beforeRetry.isDirectory())
++        throw publishFailure(
++          `${out} changed while the check ran and is not a folder, so ${out} was left unchanged.`,
++          done,
++          error,
++        );
++      try {
++        fs.renameSync(done, dest);
++        return;
++      } catch (retryError) {
++        const after = fs.lstatSync(dest, { throwIfNoEntry: false });
++        if (after?.isDirectory()) {
++          const appeared = firstEntry(dest);
++          if (appeared !== undefined)
++            throw publishFailure(
++              `${path.join(out, appeared)} appeared while the check ran, so ${out} was left unchanged.`,
++              done,
++              retryError,
++            );
++        }
++        let destState = `${out} was left unchanged.`;
++        if (removedEmptyDir && !after) {
++          try {
++            fs.mkdirSync(dest);
++            destState = `Empty folder ${out} was restored.`;
++          } catch {
++            destState = `Empty folder ${out} had been removed and could not be restored.`;
++          }
++        }
++        throw publishFailure(
++          `Could not move output into ${out}: ${messageOf(retryError)}. ${destState}`,
++          done,
++          retryError,
++        );
++      }
++    }
++    if (code === "ENOTEMPTY" || code === "EEXIST") {
++      const appeared = firstEntry(dest);
++      if (appeared !== undefined)
++        throw publishFailure(
++          `${path.join(out, appeared)} appeared while the check ran, so ${out} was left unchanged.`,
++          done,
++          error,
++        );
++    }
++    throw error;
++  }
++};
++
+ try {
+   if (command.mode === "tla" && !fs.existsSync(command.configFile))
+     throw new Error(`Cannot find the TLC config ${command.configFile}. Pass --config FILE.`);
+@@ -142,6 +270,7 @@
+   const done = path.join(stage, "done");
+   let tmp: string | undefined;
+   let janitor: ChildProcess | undefined;
++  let keepStage = false;
+   let exitCode: number;
+   try {
+     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-"));
+@@ -207,24 +336,31 @@
+       console.error(`${worker.signalCode} killed the check, so the command wrote nothing.`);
+       exitCode = 2;
+     } else if ((verdict === 0 || verdict === 1) && fs.existsSync(done)) {
+-      fs.mkdirSync(path.dirname(dest), { recursive: true });
+       try {
+-        fs.renameSync(done, dest);
++        publishOutput(done, dest, out);
+       } catch (error) {
+-        if (codeOf(error) !== "ENOTEMPTY" && codeOf(error) !== "EEXIST") throw error;
+-        throw new Error(
+-          `${path.join(out, fs.readdirSync(dest).sort()[0])} appeared while the check ran, so the command wrote nothing. Pass --out with a new folder.`,
+-          { cause: error },
+-        );
++        if (fs.existsSync(done)) {
++          keepStage = true;
++          if (!(error instanceof PublishError))
++            throw publishFailure(`Could not write ${out}: ${messageOf(error)}.`, done, error);
++        }
++        throw error;
+       }
+       process.stdout.write(fs.readFileSync(path.join(dest, "report.md")));
+       console.log(`\nWrote ${out}`);
+       exitCode = verdict;
+     } else exitCode = 2;
+   } finally {
+-    fs.rmSync(stage, { recursive: true, force: true });
++    const child = janitor;
++    if (child && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
++      const janitorExited = new Promise<void>((resolve) => {
++        child.once("exit", () => resolve());
++        child.once("error", () => resolve());
++      });
++      if (child.kill("SIGKILL")) await janitorExited;
++    }
++    if (!keepStage) fs.rmSync(stage, { recursive: true, force: true });
+     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+-    janitor?.kill("SIGKILL");
+   }
+   process.exit(exitCode);
+ } catch (error) {
